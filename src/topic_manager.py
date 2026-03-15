@@ -1,6 +1,7 @@
 """
 TopicMind 话题管理核心
 """
+import re
 from datetime import datetime, timedelta
 from typing import List, Optional, Dict, Any
 
@@ -147,7 +148,7 @@ class TopicManager:
         self, 
         query: str, 
         top_k: int = 3,
-        score_threshold: float = 0.3
+        score_threshold: float = 0.1
     ) -> List[TopicMatch]:
         """
         查找与查询相关的话题
@@ -155,7 +156,7 @@ class TopicManager:
         Args:
             query: 查询文本
             top_k: 返回的最大数量
-            score_threshold: 分数阈值
+            score_threshold: 分数阈值（降低阈值以提高召回率）
         
         Returns:
             话题匹配列表
@@ -178,50 +179,105 @@ class TopicManager:
         
         return matches[:top_k]
     
+    def _extract_keywords(self, text: str) -> set:
+        """
+        从文本中提取关键词
+        支持中英文，过滤掉常见的停用词
+        """
+        # 转换为小写
+        text = text.lower()
+        
+        # 中文常用停用词
+        stop_words = {'的', '了', '在', '是', '我', '有', '和', '就', '不', '人', 
+                      '都', '一', '一个', '上', '也', '很', '到', '说', '要', '去',
+                      '你', '会', '着', '没有', '看', '好', '自己', '这', '那', '我们',
+                      '可以', '这个', '那个', '继续', '讨论', '话题', '关于', '什么',
+                      '怎么', '如何', '为什么', '哪里', '谁', '多少', '还是', '或者',
+                      'the', 'a', 'an', 'is', 'are', 'was', 'were', 'be', 'been',
+                      'being', 'have', 'has', 'had', 'do', 'does', 'did', 'will',
+                      'would', 'could', 'should', 'may', 'might', 'must', 'shall',
+                      'can', 'need', 'dare', 'ought', 'used', 'to', 'of', 'in',
+                      'for', 'on', 'with', 'at', 'by', 'from', 'as', 'into',
+                      'through', 'during', 'before', 'after', 'above', 'below',
+                      'between', 'under', 'and', 'but', 'or', 'yet', 'so', 'if',
+                      'because', 'although', 'though', 'while', 'where', 'when',
+                      'that', 'which', 'who', 'whom', 'whose', 'what', 'this',
+                      'these', 'those', 'i', 'you', 'he', 'she', 'it', 'we', 'they'}
+        
+        # 提取中文字符和英文单词
+        # 匹配中文字符
+        chinese_chars = re.findall(r'[\u4e00-\u9fff]', text)
+        # 匹配英文单词
+        english_words = re.findall(r'[a-zA-Z]+', text)
+        
+        # 合并所有关键词
+        all_words = chinese_chars + english_words
+        
+        # 过滤停用词并返回集合
+        return set(w for w in all_words if w not in stop_words and len(w) >= 1)
+    
     def _calculate_match_score(self, query: str, topic: Topic) -> float:
         """
         计算查询与话题的匹配分数
         
-        简化版算法：
+        改进版算法：
         - 标题匹配 (权重: 0.5)
-        - 标签匹配 (权重: 0.3)
+        - 标签匹配 (权重: 0.3)  
         - 简介匹配 (权重: 0.2)
+        - 支持中英文关键词匹配
         """
         query_lower = query.lower()
-        query_words = set(query_lower.split())
+        query_keywords = self._extract_keywords(query)
         
         score = 0.0
         
         # 1. 标题匹配 (权重: 0.5)
         title_lower = topic.title.lower()
         if query_lower in title_lower:
+            # 完全包含查询字符串，给予高分
             score += 0.5
         else:
-            title_words = set(title_lower.split())
-            title_overlap = len(query_words & title_words)
-            if query_words:
-                score += 0.5 * (title_overlap / len(query_words))
+            title_keywords = self._extract_keywords(topic.title)
+            if query_keywords and title_keywords:
+                # 计算关键词重叠率
+                overlap = len(query_keywords & title_keywords)
+                score += 0.5 * (overlap / max(len(query_keywords), len(title_keywords)))
         
         # 2. 标签匹配 (权重: 0.3)
-        tag_matches = sum(
-            1 for tag in topic.tags 
-            if tag.lower() in query_lower or query_lower in tag.lower()
-        )
         if topic.tags:
+            tag_matches = 0
+            for tag in topic.tags:
+                tag_lower = tag.lower()
+                # 标签完全匹配或包含关系
+                if tag_lower in query_lower or query_lower in tag_lower:
+                    tag_matches += 1
+                else:
+                    # 关键词匹配
+                    tag_keywords = self._extract_keywords(tag)
+                    if query_keywords and tag_keywords:
+                        if query_keywords & tag_keywords:
+                            tag_matches += 0.5
+            
             score += 0.3 * (tag_matches / len(topic.tags))
         
         # 3. 简介匹配 (权重: 0.2)
         summary_lower = topic.summary.lower()
-        summary_words = set(summary_lower.split())
-        summary_overlap = len(query_words & summary_words)
-        if query_words:
-            score += 0.2 * (summary_overlap / len(query_words))
+        if query_lower in summary_lower:
+            score += 0.2
+        else:
+            summary_keywords = self._extract_keywords(topic.summary)
+            if query_keywords and summary_keywords:
+                overlap = len(query_keywords & summary_keywords)
+                score += 0.2 * (overlap / max(len(query_keywords), 1))
         
         # 4. 时间衰减因子 (最近的话题分数更高)
         if topic.last_accessed_at:
             days_since_access = (datetime.now() - topic.last_accessed_at).days
             time_decay = max(0, 1 - (days_since_access / 30))  # 30天内线性衰减
             score *= (0.8 + 0.2 * time_decay)
+        else:
+            # 从未访问过的话题给予基础分数 boost
+            score *= 0.95
         
         return min(1.0, score)
     

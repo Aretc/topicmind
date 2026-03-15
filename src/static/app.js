@@ -232,10 +232,20 @@ function sendMessage() {
     })
     .then(function(response) {
         console.log('Response received:', response.status);
+        if (!response.ok) {
+            throw new Error('HTTP error! status: ' + response.status);
+        }
         return response.json();
     })
     .then(function(data) {
         console.log('Data received:', data);
+        console.log('Suggested topics:', data.suggested_topics);
+        console.log('Current topic ID:', currentTopicId);
+        
+        // 检查响应数据是否有效
+        if (!data || !data.response) {
+            throw new Error('Invalid response data');
+        }
         
         // 添加AI回复
         addMessage('assistant', data.response);
@@ -253,6 +263,7 @@ function sendMessage() {
         
         // 显示推荐话题
         if (data.suggested_topics && data.suggested_topics.length > 0 && !currentTopicId && suggestedTopics) {
+            console.log('Showing suggested topics:', data.suggested_topics.length);
             suggestedTopicsList.innerHTML = '';
             data.suggested_topics.forEach(function(topic) {
                 var topicEl = document.createElement('div');
@@ -268,18 +279,25 @@ function sendMessage() {
                 suggestedTopicsList.appendChild(topicEl);
             });
             suggestedTopics.style.display = 'block';
+        } else {
+            console.log('Not showing suggested topics. Reason:', {
+                hasSuggestions: !!(data.suggested_topics && data.suggested_topics.length > 0),
+                suggestionsCount: data.suggested_topics ? data.suggested_topics.length : 0,
+                hasCurrentTopic: !!currentTopicId,
+                hasSuggestedTopicsEl: !!suggestedTopics
+            });
         }
-        
-        isWaiting = false;
-        if (loading) loading.classList.remove('show');
-        if (sendBtn) sendBtn.disabled = false;
     })
     .catch(function(error) {
         console.error('Failed to send message:', error);
-        addMessage('assistant', '抱歉，发生了错误，请重试。');
+        addMessage('assistant', '抱歉，发生了错误，请重试。错误信息: ' + error.message);
+    })
+    .finally(function() {
+        // 确保状态总是被重置
         isWaiting = false;
         if (loading) loading.classList.remove('show');
         if (sendBtn) sendBtn.disabled = false;
+        console.log('Request completed, state reset');
     });
 }
 
@@ -287,24 +305,34 @@ function sendMessage() {
 function addMessage(role, content) {
     if (!chatMessages) return;
     
-    var messageEl = document.createElement('div');
-    messageEl.className = 'message ' + role;
-    
-    var roleText = role === 'user' ? '你' : role === 'assistant' ? 'AI' : '系统';
-    var renderedContent;
-    
-    if (role === 'user') {
-        renderedContent = escapeHtml(content).split('\n').join('<br>');
-    } else {
-        renderedContent = marked.parse(content);
+    try {
+        var messageEl = document.createElement('div');
+        messageEl.className = 'message ' + role;
+        
+        var roleText = role === 'user' ? '你' : role === 'assistant' ? 'AI' : '系统';
+        var renderedContent;
+        
+        if (role === 'user') {
+            renderedContent = escapeHtml(content).split('\n').join('<br>');
+        } else {
+            // 使用try-catch包裹marked.parse
+            try {
+                renderedContent = marked.parse(content);
+            } catch (e) {
+                console.error('Markdown parsing error:', e);
+                renderedContent = escapeHtml(content).split('\n').join('<br>');
+            }
+        }
+        
+        messageEl.innerHTML = 
+            '<div class="message-role">' + roleText + '</div>' +
+            '<div class="message-content">' + renderedContent + '</div>';
+        
+        chatMessages.appendChild(messageEl);
+        chatMessages.scrollTop = chatMessages.scrollHeight;
+    } catch (e) {
+        console.error('addMessage error:', e);
     }
-    
-    messageEl.innerHTML = 
-        '<div class="message-role">' + roleText + '</div>' +
-        '<div class="message-content">' + renderedContent + '</div>';
-    
-    chatMessages.appendChild(messageEl);
-    chatMessages.scrollTop = chatMessages.scrollHeight;
 }
 
 // HTML转义

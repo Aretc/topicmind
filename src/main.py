@@ -105,13 +105,17 @@ async def chat(request: ChatRequest):
     global topic_manager
     
     try:
+        print(f"[Chat] 收到消息: {request.message[:50]}...")
+        
         # 1. 处理会话
         if request.session_id:
             session = await topic_manager.get_session(request.session_id)
             if not session:
                 raise HTTPException(status_code=404, detail="会话不存在")
+            print(f"[Chat] 继续会话: {session.id}")
         else:
             session = await topic_manager.create_session()
+            print(f"[Chat] 创建新会话: {session.id}")
         
         # 2. 准备上下文
         context_messages = []
@@ -123,6 +127,7 @@ async def chat(request: ChatRequest):
             )
             if topic_context:
                 context_messages = topic_context["messages"]
+                print(f"[Chat] 加载话题上下文: {len(context_messages)} 条消息")
         
         # 3. 保存用户消息
         user_message = Message(
@@ -132,9 +137,13 @@ async def chat(request: ChatRequest):
         )
         
         # 4. 检查是否需要创建新话题
+        print("[Chat] 处理用户消息...")
         topic = await topic_manager.process_new_message(user_message)
+        if topic:
+            print(f"[Chat] 创建新话题: {topic.title}")
         
         # 5. 调用LLM生成回复
+        print("[Chat] 调用LLM生成回复...")
         llm = get_llm_client()
         
         # 构建消息列表
@@ -161,6 +170,7 @@ async def chat(request: ChatRequest):
         
         # 调用LLM
         llm_response = await llm.chat_completion(messages)
+        print("[Chat] LLM响应完成")
         
         if "choices" in llm_response and len(llm_response["choices"]) > 0:
             ai_content = llm_response["choices"][0]["message"]["content"]
